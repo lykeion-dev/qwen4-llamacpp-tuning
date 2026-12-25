@@ -65,7 +65,7 @@ KV キャッシュ q8_0、`-np 1`、`cache_prompt=false`。独自のお題（Liv
 - OS: EndeavourOS (Arch 系) / kernel 7.3.9-arch1-1 / Mesa 26.3.2-arch1.1
 - モデル: Qwen4-35B-A3B（UD-IQ4_XS / UD-IQ3_S / REAP192 / UD-IQ3_XXS を評価）、Engram Q8_0、multilingual-fix LoRA
 
-> ホスト名・Tailscale IP は自宅ラボ内の識別子で、インターネットからは到達できません。API キーや秘密情報は含みません。
+> ホスト名は自宅ラボ内の識別子で、インターネットからは到達できません。API キーや秘密情報は含みません。
 
 ## 関連リンク
 
