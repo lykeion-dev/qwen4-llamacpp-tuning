@@ -10,15 +10,17 @@
 | `docs/article-primary-source.md` | 一次資料（Task 2〜33 / v1.0〜v1.5 の通史、横断テーマ、数字の索引、付録） |
 | `docs/phase2-history.md` | Phase 2 改善・運用歴（Task 4〜20 の詳細ログ） |
 | `reports/standard-bench-20261226/REPORT.md` | **標準ベンチマーク**: `llama-bench`（pp512 / pp2048 / tg32 / tg128）、WikiText-2 パープレキシティ、HellaSwag を未改造の上流 `bca9a749` vs `v1.5-rmkq4` で比較（UD-IQ4_XS 参考付き） |
+| `reports/fullprec-bench-20261226/REPORT.md` | **フル精度 BF16 の参照値**: Qwen4-35B-A3B BF16（105.06 GiB）の WikiText-2 パープレキシティ全 580 チャンクを CPU 実行で計測（PPL 7.5249 ± 0.05302）、GPU 非搭載の制約・既知インシデント・検証記録 |
 | `reports/final-bench-vanilla-v15/REPORT.md` | 未改造の上流 llama.cpp `bca9a749` vs `v1.5-rmkq4` の最終ベンチマーク（本番サーバー構成での実用テストを含む） |
 | `reports/final-bench-v15-k8/REPORT.md` | `v1.5-k8` 検証（MoE の expert 数 K10→K8 の速度・品質トレードオフ、参考・内部感度分析） |
 | `reports/task33-v15-final/REPORT.md` | `v1.5-rmkq4` 本番昇格と隔離リポジトリ削除（Task 33） |
 
 ## 標準ベンチマークの要点（未改造の上流 vs v1.5-rmkq4）
 
-**条件**: モデルは Qwen4-35B-A3B の **UD-IQ3_S**（参考: UD-IQ4_XS）。llama.cpp 標準ツール `llama-bench` / `llama-perplexity` を使用
+**条件**: モデルは Qwen4-35B-A3B の **UD-IQ3_S**（参考: UD-IQ4_XS。フル精度 BF16 は下の注記）。llama.cpp 標準ツール `llama-bench` / `llama-perplexity` を使用
 （`--ple` 外部 Engram・LoRA・MTP は使わず、モデル内蔵 PLE を CPU に置く）。両方とも `GGML_VK_DISABLE_INTEGER_DOT_PRODUCT=1`。
 v1.5 には本番と同じ環境変数（MoE K10 / Hybrid Suffix + EVICT / prefill drain submit/32）を設定。
+「未改造の上流」は、特記ない限り未改造の上流 llama.cpp `bca9a749` を同じ UD-IQ3_S 量子化で動かした値です。
 
 | 指標 | 未改造の上流 `bca9a749` | v1.5-rmkq4 | Δ |
 |---|---:|---:|---:|
@@ -37,6 +39,11 @@ v1.5 には本番と同じ環境変数（MoE K10 / Hybrid Suffix + EVICT / prefi
   パッチ・ログ・失敗ログは `reports/standard-bench-20261226/REPORT.md` から参照できます。
 - **参考（UD-IQ4_XS）**: `llama-bench` pp512 169.788 → **242.304**（+42.71%）、pp2048 206.000 → **278.237**（+35.07%）、
   tg32 19.728 → 19.761（+0.17%）、tg128 19.917 → 19.965（+0.24%）、WikiText-2 PPL（v1.5 のみ）7.5517 ± 0.05319。
+- **参考（フル精度 BF16、未改造の上流、CPU 実行）**: WikiText-2 PPL **7.5249 ± 0.05302**（全 580 チャンク）。
+  フル精度モデル（`unsloth/Qwen4-35B-A3B-GGUF` の BF16、105.06 GiB）は GTT 26 GiB に載らないため `-dev none -ngl 0 -b 4096 -ub 4096` の CPU 実行
+  （所要 15,959.75 s ＝ 4 時間 26 分）。値は UD-IQ3_S（7.1631）より高く、UD-IQ4_XS（7.5517）とほぼ同じでした。
+  原因は未特定で、この差を量子化の優劣の根拠にはできません。フル精度 BF16 の速度比較は GPU 非搭載のため実施できません。
+  詳細: `reports/fullprec-bench-20261226/REPORT.md`。
 - **比較の注意**: パープレキシティはトークナイザ・実装依存のため、他モデル・他フレームワークの公開値と直接並べないでください。
   同じ llama.cpp ツールで測る `llama-bench` と、データ・採点式が共通の HellaSwag の方が他モデルと比べやすい指標です。
 - 詳細（コマンド、全 5 回サンプル、テレメトリ、保護資産検証）は `reports/standard-bench-20261226/REPORT.md` を参照。
