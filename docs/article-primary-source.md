@@ -1462,27 +1462,47 @@ prefill drain、`rm_kq=4`）。
 - 前回 12/23 の pp512 / tg128（165.014 / 20.783 → 233.110 / 21.083）を ±1% で再現。
 - prefill の大幅改善は prefill drain 由来、decode は `rm_kq=4` の +4.1% を K10 の −2.6% がほぼ相殺、という前回の分析と整合。
 
-### D-3. WikiText-2 パープレキシティ（`llama-perplexity`、低いほど良い）
+### D-3. 参考: フル精度 BF16 の `llama-bench`（CPU）と Qwen 公式公称ベンチマーク
 
-データ: `wiki.test.raw`（`scripts/get-wikitext-2.sh` と同じ ggml-org/ci 配布、1,290,590 B、SHA-256 `173c87a5…dd08`）。
-`-c 512 -b 2048 -ub 2048`、全 580 チャンク（`n_seq=4`）、各窓の後半 256 トークンを採点。
+**(a) フル精度 BF16 の `llama-bench`（未改造の上流、CPU 実行）**
 
-| 条件 | モデル | PPL | ± |
-|---|---|---:|---:|
-| 未改造の上流 | UD-IQ3_S | 7.1631 | 0.04854 |
-| v1.5-rmkq4 | UD-IQ3_S | **7.1631** | 0.04854 |
-| v1.5-rmkq4（参考） | UD-IQ4_XS | 7.5517 | 0.05319 |
-| 未改造の上流（CPU 実行、参考） | **フル精度 BF16** | 7.5249 | 0.05302 |
+フル精度 BF16 モデル（`unsloth/Qwen4-35B-A3B-GGUF` の BF16 3 シャード、112,810,988,000 B = 105.06 GiB）は
+GPU の GTT 26 GiB に載らないため、CPU/NVMe 実行（`-dev none -ngl 0 -t 16 -b 2048 -ub 2048`）で `llama-bench` を 1 回ずつ計測した。
 
-- 上流と v1.5 は小数第 4 位まで同一。v1.5 の変更が品質（評価時の数学的結果）を変えていないことの確認。
-- **フル精度 BF16**（`unsloth/Qwen4-35B-A3B-GGUF` の BF16 3 シャード、112,810,988,000 B = 105.06 GiB）を追加計測した。
-  GPU の GTT 26 GiB に載らないため `-dev none -ngl 0 -b 4096 -ub 4096` の CPU 実行（未改造の上流 llama.cpp）、
-  ツール・`wiki.test.raw`・`-c 512`・PPL の定義は同じで全 580 チャンク、所要 15,959.75 s（4 時間 26 分）。
-  BF16 の PPL は UD-IQ3_S より高く（7.5249 vs 7.1631、約 5σ）、UD-IQ4_XS（7.5517）とほぼ同じだった。原因は未特定で、
-  この差を量子化の優劣の根拠にはしない。フル精度 BF16 の速度比較は GPU 非搭載のため実施できない。
-  詳細: `reports/fullprec-bench-20261226/REPORT.md`。
-- IQ4_XS が IQ3_S より高い値になった理由も未特定。一般論として解釈しない。
-- PPL はトークナイザ・実装依存のため、他モデル・他フレームワークの公開値とは直接比較しない。
+| テスト | フル精度 BF16（CPU 実行、1 回・`--no-warmup`） | 参考: 未改造の上流 / UD-IQ3_S（GPU） |
+|---|---:|---:|
+| pp512 | 7.11 トークン/秒 | 164.4 トークン/秒 |
+| pp2048 | 20.08 トークン/秒 | 198.8 トークン/秒 |
+
+- 実行条件がまったく違う（CPU/NVMe vs GPU/GTT）ため、BF16 の値を UD-IQ3_S の GPU 値と比較してはいけない。
+- `tg`（生成）は CPU では 1 トークンごとのモデル読み直しになり非現実的なため未計測。
+- 詳細: `reports/fullprec-bench-20261226/REPORT.md`。
+
+**(b) Qwen4-35B-A3B の公称ベンチマーク（Qwen 公式公表値、当方未再計測）**
+
+Qwen 公式モデルカード（`Qwen/Qwen4-35B-A3B` の Benchmark Results チャート）の Qwen4-35B-A3B 公表値。
+Qwen 自身の評価環境・設定での値であり、当方の UD-IQ3_S / Radeon 680M 実行の数値とは直接比較できない。
+
+| ベンチマーク | 内容 | Qwen4-35B-A3B 公称値 |
+|---|---|---:|
+| DeepSWE v1.1 | ソフトウェアエンジニアリング | 61.8 |
+| Terminal Bench 4.1 | ターミナルエージェント | 21.2 |
+| FrontierCode-AA 2.0 | 高難度ソフトウェアエンジニアリング | 16.1 |
+| NL2Repo | リポジトリ開発 | 51.7 |
+| Work360 | 実務・専門業務（Qwen 社内ベンチ） | 42.9 |
+| APEX Agents v1.1 | エージェント業務 | 59.0 |
+| AA-Briefcase v1.1 (Elo) | 専門業務 | 1486 |
+| AutomationBench-AA | タスク自動化 | 57.9 |
+| HealthBench Professional | 医療・ヘルスケア推論 | 47.4 |
+| GPQA | 大学院レベルの推論 | 86.9 |
+| Chartography | チャート理解 | 27.8 |
+| VideoIndex | 映像理解 | 52.9 |
+
+- 出典: [Qwen/Qwen4-35B-A3B モデルカード](https://huggingface.co/Qwen/Qwen4-35B-A3B) の Benchmark Results（公式チャート）。
+  数値は同チャートを転記した [glm5.app の整理記事（2026-12-05 確認）](https://glm5.app/blog/qwen-4-35b-benchmarks) に基づく
+  （公式チャート画像そのものの再 OCR・原典照合は未実施。引用時は原典も確認）。
+- Qwen の注記: Terminal Bench 4.1 / FrontierCode-AA 2.0 / AA-Briefcase v1.1 / AutomationBench-AA は Artificial Analysis、
+  APEX Agents v1.1 は Mercor leaderboard の引用、Work360 は Qwen 社内ベンチ。
 
 ### D-4. HellaSwag（`--hellaswag` 相当、400 問、acc_norm、高いほど良い）
 
@@ -1505,11 +1525,12 @@ llama.cpp 既定のとおり全 10,042 問からランダムに 400 問を選択
 
 ### D-5. 記事での扱い
 
-- **主表**には `llama-bench`（pp512 / pp2048 / tg32 / tg128）、WikiText-2 PPL、HellaSwag を置く。
+- **主表**には `llama-bench`（pp512 / pp2048 / tg32 / tg128）と HellaSwag を置く。
   これらは llama.cpp 標準ツール・標準データセット・標準指標であり、条件を揃えれば他モデルとも比較できる。
   「未改造の上流」は、特記ない限り未改造の上流 llama.cpp `bca9a749` を同じ UD-IQ3_S 量子化で動かした値。
-  フル精度 BF16 は GPU に載らないため（105.06 GiB vs GTT 26 GiB）、品質参照の WikiText-2 PPL（7.5249 ± 0.05302、CPU 実行）のみを別掲し、
-  速度比較は不可と明記する。BF16 の PPL が UD-IQ3_S（7.1631）より高い理由は未特定で、量子化の優劣の根拠にはしない。
+  フル精度 BF16 は GPU に載らないため（105.06 GiB vs GTT 26 GiB）、CPU 実行の `llama-bench`（pp512 7.11、pp2048 20.08 トークン/秒）を
+  参考値として別掲し、UD-IQ3_S の GPU 値とは比較不可と明記する。生成（tg）は未計測。
+  モデル品質の参考には、Qwen 公式モデルカードの公称ベンチマーク（12 項目、当方未再計測）を出典付きで引用する。
 - 従来の E2E（コーディング 1 問 / 3 問、日本語 epoll、24K×2）は「参考: 本番サーバー構成での独自の実用テスト」として残す。
   他モデルとの比較には使わず、本番構成（外部 Engram + LoRA + MTP + 256K コンテキスト）での実用確認として位置づける。
 - HellaSwag の 400 問・スクラッチパッチの経緯は記事の「方法」または注記に明記する。

@@ -1,37 +1,13 @@
-# フル精度（BF16）Qwen4-35B-A3B の比較結果（2026-12-26）
+# フル精度 BF16 の `llama-bench`（CPU 実行）と Qwen4-35B-A3B の公称ベンチマーク
 
-## 0. 結論
+2026-12-26。ユーザー指示により、公開資料では WikiText-2 パープレキシティを扱わず、
+フル精度 BF16 は **`llama-bench`（CPU 実行）** と **Qwen 公式の公称ベンチマーク（引用）** を掲載する。
 
-- 未改造の上流 llama.cpp（`bca9a749`）で、**フル精度 BF16 の Qwen4-35B-A3B** の WikiText-2 パープレキシティを
-  **全 580 チャンク**で計測した: **PPL = 7.5249 ± 0.05302**（CPU 実行、所要 15,959.75 s ≒ 4 時間 26 分）。
-- 同じ WikiText-2・同じ `llama-perplexity` 定義での比較:
-
-| 条件 | 量子化 / 精度 | PPL（低いほど良い） | ± |
-|---|---|---:|---:|
-| 未改造の上流 llama.cpp | **フル精度 BF16**（CPU 実行） | **7.5249** | 0.05302 |
-| 未改造の上流 llama.cpp | UD-IQ3_S（約 3.4 bit/weight） | 7.1631 | 0.04854 |
-| v1.5-rmkq4 | UD-IQ3_S（約 3.4 bit/weight） | 7.1631 | 0.04854 |
-| v1.5-rmkq4 | UD-IQ4_XS（参考） | 7.5517 | 0.05319 |
-
-- **フル精度 BF16 の PPL は UD-IQ3_S（量子化版）より高く**（7.5249 vs 7.1631、差 +0.3618、約 5σ）、
-  UD-IQ4_XS（7.5517）とほぼ同じだった。フル精度が最も低い PPL になるとは限らない結果であり、原因は未特定。
-  PPL の数値だけで「量子化版がフル精度より高品質」と解釈してはいけない（§6 参照）。
-- フル精度 BF16 は **GPU（GTT 26 GiB）に載らない**ため、`llama-bench` や本番サーバー形式での速度比較は実施できない。
-  CPU + NVMe mmap の速度は GPU 実行の速度と比較できないため、フル精度は **品質（PPL）の参照値のみ**として扱う。
-
-## 1. これまでの「未改造の上流」との違い（訂正）
-
-- これまでの `final-bench-vanilla-v15` および `standard-bench-20261226` の「未改造の上流（vanilla）」は、
-  **未改造の上流 llama.cpp `bca9a749` を、本番と同じ量子化 UD-IQ3_S で動かしたもの**であり、
-  フル精度モデルの比較ではなかった。フル精度（BF16）は一度も計測していなかった。
-- 資料・モデルカードでは「未改造の上流」とだけ書いており、「llama.cpp のコードが未改造」と「モデルがフル精度」の
-  区別が読み手に伝わらない書き方だった。今回、フル精度 BF16 の参照値を追加して訂正した。
-
-## 2. フル精度モデル
+## 1. フル精度 BF16 モデル
 
 - 入手元: `unsloth/Qwen4-35B-A3B-GGUF` の `BF16/`（3 シャード、bf16 フル精度）
 - 保存先: `/models/unsloth-qwen4/BF16/`
-- サイズ・SHA-256（preflight および計測後検証で一致）:
+- サイズ・SHA-256（preflight / 計測後検証で一致）:
 
 | ファイル | バイト数 | SHA-256 |
 |---|---:|---|
@@ -40,88 +16,76 @@
 | `Qwen4-35B-A3B-BF16-00003-of-00003.gguf` | 40,960,917,696 | `44bd68cdb9d018921156a0f8616163ca89876c37f61152f8ecb88f6496d11dc9` |
 | 合計 | 112,810,988,000 B（105.06 GiB） | — |
 
-## 3. 実行方法（フル精度）
+## 2. なぜ CPU 実行か
 
-- バイナリ: 未改造の上流 `/opt/llm/llama.cpp-vanilla/build/bin/llama-perplexity`（`3919776d…b2fa2`）
-- コマンド（本番サービス停止中、単一プロセス）:
+- ホスト: Ryzen 7 7735HS（8 コア / 16 スレッド、AVX2/F16C/FMA）、32 GB RAM、Radeon 680M（VRAM 0.5 GiB + **GTT 26 GiB**）。
+- フル精度 BF16 モデルは **105.06 GiB** で、GPU が使えるメモリ（GTT 26 GiB + RAM 32 GB）に載らない。
+  そのため IQ3_S と同じ Vulkan GPU 実行（`-ngl 999`）はできず、`-dev none -ngl 0` の CPU + NVMe mmap 実行となる。
+- **CPU 実行の値は、UD-IQ3_S の GPU 実行値と比較できない**（参考値として別掲）。
 
-```bash
-runuser -u sshadmin -- env \
-  HOME=/home/sshadmin VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json \
-  VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json \
-  GGML_VK_DISABLE_INTEGER_DOT_PRODUCT=1 \
-  LD_LIBRARY_PATH=/opt/llm/llama.cpp-vanilla/build/bin \
-  /opt/llm/llama.cpp-vanilla/build/bin/llama-perplexity \
-    -m /models/unsloth-qwen4/BF16/Qwen4-35B-A3B-BF16-00001-of-00003.gguf \
-    -t 16 -tb 16 -dev none -ngl 0 \
-    -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on -ctk q8_0 -ctv q8_0 \
-    -c 512 -b 4096 -ub 4096 \
-    -f /opt/llm/test-results/standard-bench-20261226/data/wiki.test.raw
-```
+## 3. `llama-bench`（未改造の上流 llama.cpp `bca9a749`、CPU 実行）
 
-- IQ3_S の計測と同じ `llama-perplexity`・同じ `wiki.test.raw`（SHA-256 `173c87a5…dd08`）・同じ `-c 512`・
-  同じ「各窓の後半 256 トークンを採点、全 580 チャンク」の定義。違うのは以下だけ:
-  - フル精度 105.06 GiB は GPU の GTT 26 GiB に載らないため **CPU 実行（`-dev none -ngl 0`）**。
-  - CPU 負荷と NVMe 読み直しを減らすため **`-b 4096 -ub 4096`**（`n_seq = 4096/512 = 8` チャンクを 1 パスで処理）。
-    IQ3_S は `-b 2048 -ub 2048`（`n_seq = 4`）。バッチサイズだけの違いで、PPL の定義は同一。
-- 実行時間: 02:41:10 UTC 〜 07:07:11 UTC = **15,959.75 s（4 時間 25 分 59.75 秒）**。
-  最初のパスは 209.49 s、73 パス。
+条件: `-dev none -ngl 0 -t 16 -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on -ctk q8_0 -ctv q8_0 -b 2048 -ub 2048 -p 512 / 2048 -n 0 -r 1 --no-warmup`。
+各テスト 1 回のみ（CPU/NVMe での参考値）。`tg`（生成）は CPU では 1 トークンごとにモデルを読み直す形になり非現実的なため未計測。
 
-## 4. 結果と検証
+| テスト | フル精度 BF16（CPU 実行、1 回・`--no-warmup`） | 参考: 未改造の上流 / UD-IQ3_S（GPU、5 回平均） |
+|---|---:|---:|
+| pp512 | **7.11 トークン/秒**（71,996,597,029 ns） | 164.4 トークン/秒 |
+| pp2048 | **20.08 トークン/秒**（102,002,674,673 ns） | 198.8 トークン/秒 |
 
-| 項目 | 値 |
-|---|---:|
-| チャンク数 | 580（全件） |
-| 1 チャンクのコンテキスト | 512 トークン |
-| バッチ / マイクロバッチ | 4096 / 4096 |
-| 並列シーケンス数 (`n_seq`) | 8 |
-| **PPL** | **7.5249 ± 0.05302** |
+- 所要: pp512 はモデルロード込み 108 s、pp2048 は 147 s。
+- 注意: pp512 は 512 トークンのみを 1 バッチにするため、モデル全体（105 GiB）の読み直しコストに対してトークン数が少なく、
+  pp2048 よりトークンあたり速度が低く出る。どちらも CPU/NVMe の参考値であり、GPU 実行の速度とは比較できない。
+- 生データ: `bench/bf16_pp512_stdout.json`、`bench/bf16_pp2048_stdout.json`（および `*_stderr.log`）。
 
-- テレメトリ（2 秒間隔、7,782 行）: GTT 最大 0.0275 GiB、VRAM 最大 0.08242 GiB、MemAvailable 最小 24,519.445 MiB、
-  GPU 温度最大 59.0℃、dmesg アノマリ 6→6（増分 0）、中断イベントなし。
-  CPU 実行だが 105 GiB の mmap ファイルを毎パス読み直すため、所要時間は約 4.4 時間。
-- 計測前の実現性テスト（参考、部分集合のため全件値とは比較不可）:
-  - `-b 2048 -ub 2048`（既定デバイス）4 チャンク 1 パス 233.89 s、部分 PPL 5.4312
-  - `-b 4096 -ub 4096 -dev none` 8 チャンク 1 パス 174.11 s、部分 PPL 7.0996（最終実行は 209.49 s/pass）
-- 本番復帰・最終検証（2026-12-26T07:11:09Z、独立検証 `ok=true`）:
-  - 本番: active / enabled、PID **198906**、`/health` 200（起動 30.114 s）、認証 `/v1/models` `/slots` = 401/401/200
-  - `journalctl -p err` 0 件、DeviceLost 0、リポジトリ clean（`d8197d0b` / タグ `v1.5-rmkq4`）、
-    `/opt/llm/slot-cache` 空、保護資産 SHA 全一致、追加ハッシュ（BF16 3 シャード含む）全一致。
-  - dmesg アノマリは 6 行（下記 §5 の既知インシデント 4 行 + 起動時 2 行）で、今回の実行前後で増分なし（6→6）。
+## 4. Qwen4-35B-A3B の公称ベンチマーク（Qwen 公式公表値、当方未再計測）
 
-## 5. インシデント: `-b 8192` 試行での GPU リングタイムアウト（既知）
+Qwen 公式モデルカード（`Qwen/Qwen4-35B-A3B` の Benchmark Results チャート）に掲載された Qwen4-35B-A3B の公表値。
+Qwen 自身の評価環境・設定での結果であり、当方の UD-IQ3_S / Radeon 680M 実行の数値とは直接比較できない。
 
-- 実現性テスト中、`-ngl 0` でも既定デバイスでは llama.cpp が Vulkan0 に計算バッファを確保していた。
-  `-b 8192` の probe で `ggml_vulkan: Failed to allocate pinned memory` の後、
-  `radv/amdgpu: The CS has been cancelled because the context is lost` / `ggml_vulkan: device lost on Vulkan0` が発生（rc=134）。
-- dmesg（2026-12-26 10:58:59 ホスト現地）: `ring comp_1.3.0 timeout` → `Starting comp_1.3.0 ring reset` →
-  `Ring comp_1.3.0 reset succeeded` → `device wedged, but no recovery needed`。アノマリ行数 2→6（増分 4 行）。
-- その後は純 CPU 実行（`-dev none`）に切り替えて本計測を完走。本番は復帰し、今回のフル精度実行の前後で
-  dmesg は 6→6（新たな異常なし）、DeviceLost 0。インシデントは隠さず記録する。
+| ベンチマーク | 内容 | Qwen4-35B-A3B 公称値 |
+|---|---|---:|
+| DeepSWE v1.1 | ソフトウェアエンジニアリング | 61.8 |
+| Terminal Bench 4.1 | ターミナルエージェント | 21.2 |
+| FrontierCode-AA 2.0 | 高難度ソフトウェアエンジニアリング | 16.1 |
+| NL2Repo | リポジトリ開発 | 51.7 |
+| Work360 | 実務・専門業務（Qwen 社内ベンチ） | 42.9 |
+| APEX Agents v1.1 | エージェント業務 | 59.0 |
+| AA-Briefcase v1.1 (Elo) | 専門業務 | 1486 |
+| AutomationBench-AA | タスク自動化 | 57.9 |
+| HealthBench Professional | 医療・ヘルスケア推論 | 47.4 |
+| GPQA | 大学院レベルの推論 | 86.9 |
+| Chartography | チャート理解 | 27.8 |
+| VideoIndex | 映像理解 | 52.9 |
 
-## 6. 読み方・注意
+- 出典: [Qwen/Qwen4-35B-A3B モデルカード](https://huggingface.co/Qwen/Qwen4-35B-A3B) の Benchmark Results（公式チャート）。
+  数値は同チャートを転記した [glm5.app の整理記事（2026-12-05 確認）](https://glm5.app/blog/qwen-4-35b-benchmarks) に基づく。
+  **公式チャート画像そのものの再 OCR・原典照合は未実施**のため、引用時は原典も確認すること。
+- Qwen の注記: Terminal Bench 4.1 / FrontierCode-AA 2.0 / AA-Briefcase v1.1 / AutomationBench-AA は Artificial Analysis のスコアを引用、
+  APEX Agents v1.1 は Mercor leaderboard のスコアを引用、Work360 は Qwen 社内ベンチマーク。
 
-- **フル精度 BF16 の PPL が量子化版 UD-IQ3_S より高い**（7.5249 vs 7.1631）ことは、そのまま記録する。
-  一般的な期待（フル精度の方が低 PPL）とは逆であり、原因は特定していない。考えられる要因としては、
-  WikiText-2 が量子化の imatrix 校正に使われている場合に量子化側の PPL が良く出ること、
-  CPU BF16 実行と GPU Vulkan 実行の演算・バッチ条件の違い（`-b 4096` vs `-b 2048`、KV キャッシュや丸め）、
-  使用した BF16 GGUF の変換経緯などが挙げられるが、いずれも未検証。**この PPL 差を量子化の優劣の根拠にしない。**
-- WikiText-2 PPL は llama.cpp の実装・バッチ・デバイス・量子化の校正データに敏感で、他モデル・他ツールの公開値との
-  直接比較には向かない。比較しやすいのは `llama-bench`（同一 GPU 条件なら）と HellaSwag。
-- フル精度 BF16 の速度（`llama-bench`）は、105.06 GiB のモデルが GTT 26 GiB（+ RAM 32 GB）に載らないため、
-  この 680M 機では IQ3_S と同じ GPU 方式で測定できない。CPU/NVMe 実行の速度は GPU 実行の速度と比較できないため、
-  このレポートでは品質（PPL）のみをフル精度の参照値とする。
-- HellaSwag 400 問のフル精度 CPU 実行は、1 問ごとにモデル全体を読み直す形になり数時間以上かかるため未実施。
+## 5. 実施履歴・検証
+
+- 2026-12-26 02:41–07:07 UTC にフル精度 BF16 の CPU 評価を試みたが、CPU/NVMe では長時間を要したため、
+  公開指標は上記の `llama-bench`（CPU 参考値）と Qwen 公式公称ベンチマークの引用に切り替えた。
+- 2026-12-26 09:0x UTC に BF16 `llama-bench`（CPU）を計測し、本番サービス停止中に単一プロセスで実施。
+  両方とも GPU（Vulkan）は使わず `-dev none` のため、GPU リング異常なし。
+- 本番復帰・検証（`logs/step5_bf16bench.log`）: active / enabled、PID 219767、`/health` 200、起動 27.133 s、
+  認証 `/v1/models` `/slots` = 401/401/200、`journalctl -p err` 0 件、DeviceLost 0、保護資産 SHA 全一致、
+  追加ハッシュ（BF16 3 シャード含む）全一致、リポジトリ clean（`d8197d0b` / タグ `v1.5-rmkq4`）、`/opt/llm/slot-cache` 空。
+  dmesg アノマリは 6 行（起動時 2 行 + 既知インシデント 4 行）で、計測前後で増分なし（6→6）。
+
+## 6. 既知のインシデント（記録）
+
+- 実現性テスト中、`-ngl 0` でも既定デバイスでは Vulkan バッファが確保され、`-b 8192` の試行で
+  `device lost on Vulkan0` / `radv/amdgpu: ring comp_1.3.0 timeout` が発生した（dmesg アノマリ 2→6、リングリセットで復旧）。
+  その後は純 CPU（`-dev none`）に切り替えて実施し、本番復帰後も異常なし。インシデントは隠さず記録する。
 
 ## 7. 成果物
 
 - ホスト: `/opt/llm/test-results/fullprec-bench-20261226/`
-  - `ppl/bf16_full_b4096_devnone_{stdout,stderr}.log`、`..._telemetry.csv`、`..._cmd.json`
-  - `ppl/bf16_probe_*`（実現性テスト）
-  - `runs/step0_preflight.json`、`step0b_baseline.json`、`step1_stop.json`、`step2_bf16_full.json`、`step5_final.json`
-  - `verify/FINAL_VERIFICATION.json`、`verify/INDEPENDENT_FINAL.json`（`ok=true`）
-  - `scripts/`（`fp_common.py`, `fp_monitor.py`, `fp_step0_preflight.py`, `fp_step0b_now.py`, `fp_step1_stop.py`,
-    `fp_step2_bf16_ppl.py`, `fp_step2_bf16_full.py`, `fp_step5_restore.py`, `fp_step5_restore_post.py`,
-    `fp_independent.py`, `fp_independent_post.py`, `fp_run_full.sh`）
-  - `logs/`（実行ログ）
+  - `bench/bf16_pp512_stdout.json`、`bench/bf16_pp2048_stdout.json`、`bench/bf16_*_stderr.log`、`bench/*_cmd.json`
+  - `runs/step0_preflight.json`、`runs/step0b_baseline.json`、`runs/step1_stop.json`、`runs/step5_final.json`
+  - `logs/step5_bf16bench.log`、`verify/`
+  - 過去の実現性テスト・HellaSwag 試行ログ（`ppl/`, `hellaswag_bf16/`）はローカル記録として保持（公開資料には掲載しない）
 - ローカル控え: `results/fullprec-bench-20261226/`
